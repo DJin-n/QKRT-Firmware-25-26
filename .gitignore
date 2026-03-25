@@ -1,0 +1,10 @@
+build/
+Debug/
+CMakeFiles/
+CMakeCache.txt
+*.o
+*.elf
+*.bin
+*.map
+*.hex
+.vscode/
