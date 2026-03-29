@@ -22,7 +22,11 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-
+#include "gpio.h"
+#include "spi.h"
+#include "uart.h"
+#include "ltc.h"
+#include "run.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -42,11 +46,9 @@
 
 /* Private variables ---------------------------------------------------------*/
 SPI_HandleTypeDef hspi1;
-
 UART_HandleTypeDef huart1;
 
 /* USER CODE BEGIN PV */
-volatile uint8_t discharge = 0; //1 for discharge, 0 for stop discharging (ie: charge)
 /* USER CODE END PV */
 
 /* Private function prototypes -----------------------------------------------*/
@@ -54,12 +56,6 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_SPI1_Init(void);
-
-/* LTC helper prototypes */
-void LTC_Wakeup(void);
-uint16_t pec15_calc(uint8_t len, uint8_t *data);
-void LTC_SendCommand(uint8_t cmd0, uint8_t cmd1);
-void LTC_ReadAllCells(uint16_t *cells);
 
 /* USER CODE BEGIN PFP */
 
@@ -102,11 +98,8 @@ int main(void)
   MX_USART1_UART_Init();
   MX_SPI1_Init();
   /* USER CODE BEGIN 2 */
-  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
 
-  uint16_t pack_voltage = 0;
-  uint16_t cell_voltages[9] = {0};
-  static uint32_t last_tx = 0;
+  run_init();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -116,36 +109,7 @@ int main(void)
     /* USER CODE END WHILE */
 
     /* USER CODE BEGIN 3 */
-	  if (discharge)
-	  {
-		  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_1, GPIO_PIN_SET);
-		  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_RESET);
-	  }
-	  else
-	  {
-		  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_1, GPIO_PIN_RESET);
-		  HAL_GPIO_WritePin(GPIOA, GPIO_PIN_3, GPIO_PIN_SET);
-	  }
-
-	  if(HAL_GetTick() - last_tx > 20)
-	  {
-	      last_tx = HAL_GetTick();
-
-	      //RECIEVE VOLTAGE READING FROM MONITOR IC
-		  LTC_Wakeup();
-		  LTC_SendCommand(0x03, 0x60);   // ADCV - start voltage conversion
-		  HAL_Delay(2);                  // wait for conversion
-
-		  LTC_ReadAllCells(cell_voltages);
-	      pack_voltage = 0;
-	      for (int i = 0; i < 9; ++i)
-	      {
-	          pack_voltage += cell_voltages[i];
-	      }
-	      char msg[32];
-	      int len = snprintf(msg, sizeof(msg), "$V,%u,%u\r\n", pack_voltage, discharge);
-	      HAL_UART_Transmit(&huart1, (uint8_t*)msg, len, 10);
-	  }
+    run_loop();
   /* USER CODE END 3 */
   }
 }
@@ -309,124 +273,6 @@ static void MX_GPIO_Init(void)
 
 /* USER CODE BEGIN 4 */
 
-void LTC_Wakeup(void)
-{
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
-    HAL_Delay(1);
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
-}
-
-uint16_t pec15_calc(uint8_t len, uint8_t *data)
-{
-    uint16_t remainder = 16;
-    uint16_t polynomial = 0x4599;
-
-    for(uint8_t i = 0; i < len; i++)
-    {
-        remainder ^= ((uint16_t)data[i] << 7);
-
-        for(uint8_t bit = 0; bit < 8; bit++)
-        {
-            if(remainder & 0x4000)
-                remainder = (remainder << 1) ^ polynomial;
-            else
-                remainder = (remainder << 1);
-        }
-    }
-
-    return remainder << 1;
-}
-
-void LTC_SendCommand(uint8_t cmd0, uint8_t cmd1)
-{
-    uint8_t tx[4];
-
-    tx[0] = cmd0;
-    tx[1] = cmd1;
-
-    uint16_t pec = pec15_calc(2, tx);
-
-    tx[2] = pec >> 8;
-    tx[3] = pec & 0xFF;
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
-
-    HAL_SPI_Transmit(&hspi1, tx, 4, 100);
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
-}
-
-void LTC_ReadCells(uint8_t *data)
-{
-    uint8_t tx[12] = {0};
-    uint8_t rx[12] = {0};
-
-    tx[0] = 0x00;
-    tx[1] = 0x04;
-
-    uint16_t pec = pec15_calc(2, tx);
-    tx[2] = pec >> 8;
-    tx[3] = pec & 0xFF;
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
-
-    HAL_SPI_TransmitReceive(&hspi1, tx, rx, 12, 100);
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
-
-    for(int i=0;i<6;i++)
-        data[i] = rx[i+4];
-}
-
-void LTC_ReadRegisterGroup(uint8_t cmd0, uint8_t cmd1, uint16_t *cells)
-{
-    uint8_t tx[12] = {0};
-    uint8_t rx[12] = {0};
-
-    tx[0] = cmd0;
-    tx[1] = cmd1;
-
-    uint16_t pec = pec15_calc(2, tx);
-    tx[2] = pec >> 8;
-    tx[3] = pec & 0xFF;
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_RESET);
-
-    HAL_SPI_TransmitReceive(&hspi1, tx, rx, 12, 100);
-
-    HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
-
-    for(int i = 0; i < 3; i++)
-    {
-        cells[i] = rx[4 + (i*2)] | (rx[5 + (i*2)] << 8);
-    }
-}
-
-void LTC_ReadAllCells(uint16_t *cells)
-{
-    LTC_ReadRegisterGroup(0x00,0x04,&cells[0]); // C1 C2 C3
-    LTC_ReadRegisterGroup(0x00,0x06,&cells[3]); // C4 C5 C6
-    LTC_ReadRegisterGroup(0x00,0x08,&cells[6]); // C7 C8 C9
-}
-
-//_______________________________________________________________
-//_______________________________________________________________
-
-//							Interrupt
-//						 Service Routine
-//_______________________________________________________________
-//_______________________________________________________________
-
-//This ISR is called when pin A8 is triggered by either a rising or falling edge
-//Rising edge signals user wants SuperCap discharged, falling edge signals stop discharge
-
-void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin)
-{
-    if (GPIO_Pin == GPIO_PIN_8)
-    {
-        discharge = (HAL_GPIO_ReadPin(GPIOA, GPIO_PIN_8) == GPIO_PIN_SET);
-    }
-}
 /* USER CODE END 4 */
 
 /**
