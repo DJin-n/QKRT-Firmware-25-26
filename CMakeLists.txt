@@ -37,6 +37,11 @@ add_executable(${CMAKE_PROJECT_NAME})
 # Add STM32CubeMX generated sources
 add_subdirectory(cmake/stm32cubemx)
 
+add_executable(${CMAKE_PROJECT_NAME} "")
+
+# Add STM32CubeMX generated sources
+add_subdirectory(cmake/stm32cubemx)
+target_link_libraries(${CMAKE_PROJECT_NAME} stm32cubemx)
 # Link directories setup
 target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths

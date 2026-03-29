@@ -18,6 +18,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
+#include <stdio.h>
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -53,6 +54,13 @@ void SystemClock_Config(void);
 static void MX_GPIO_Init(void);
 static void MX_USART1_UART_Init(void);
 static void MX_SPI1_Init(void);
+
+/* LTC helper prototypes */
+void LTC_Wakeup(void);
+uint16_t pec15_calc(uint8_t len, uint8_t *data);
+void LTC_SendCommand(uint8_t cmd0, uint8_t cmd1);
+void LTC_ReadAllCells(uint16_t *cells);
+
 /* USER CODE BEGIN PFP */
 
 /* USER CODE END PFP */
@@ -96,8 +104,8 @@ int main(void)
   /* USER CODE BEGIN 2 */
   HAL_GPIO_WritePin(GPIOA, GPIO_PIN_4, GPIO_PIN_SET);
 
-  uint16_t pack_voltage;
-  uint16_t voltage;
+  uint16_t pack_voltage = 0;
+  uint16_t cell_voltages[9] = {0};
   static uint32_t last_tx = 0;
   /* USER CODE END 2 */
 
@@ -128,13 +136,18 @@ int main(void)
 		  LTC_SendCommand(0x03, 0x60);   // ADCV - start voltage conversion
 		  HAL_Delay(2);                  // wait for conversion
 
-		  LTC_ReadAllCells();
-
+		  LTC_ReadAllCells(cell_voltages);
+	      pack_voltage = 0;
+	      for (int i = 0; i < 9; ++i)
+	      {
+	          pack_voltage += cell_voltages[i];
+	      }
 	      char msg[32];
-	      int len = snprintf(msg, sizeof(msg), "$V,%u,%u\r\n", voltage, discharge);
+	      int len = snprintf(msg, sizeof(msg), "$V,%u,%u\r\n", pack_voltage, discharge);
 	      HAL_UART_Transmit(&huart1, (uint8_t*)msg, len, 10);
 	  }
   /* USER CODE END 3 */
+  }
 }
 
 /**
